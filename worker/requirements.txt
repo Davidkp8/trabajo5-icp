@@ -1,0 +1,9 @@
+fastapi
+pydantic
+email-validator
+sqlalchemy
+httpx
+python-jose[cryptography]
+passlib
+python-multipart
+python-dotenv

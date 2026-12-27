@@ -1,0 +1,140 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Trabajo 5 ICP - S3 -> SQS (+DLQ) -> Lambda -> S3 + DynamoDB
+
+Parameters:
+  Id:
+    Type: String
+    Default: "20"
+  LambdaRoleName:
+    Type: String
+    Default: cursocloudaws-lambda-serverless-role
+  CodeBucket:
+    Type: String
+  CodeKey:
+    Type: String
+  LambdaTimeout:
+    Type: Number
+    Default: 300
+  QueueVisibilityTimeout: # 6 veces el timeout de la Lambda
+    Type: Number
+    Default: 1800
+  MaxConcurrency:
+    Type: Number
+    Default: 2
+  MaxReceiveCount:
+    Type: Number
+    Default: 3
+  MockAi:
+    Type: String
+    Default: "1"
+    AllowedValues: ["0", "1"]
+  GeminiApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+
+Resources:
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub sqs-alucloud${Id}-dafit-dlq
+      MessageRetentionPeriod: 345600
+
+  JobsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub sqs-alucloud${Id}-dafit
+      MessageRetentionPeriod: 86400
+      VisibilityTimeout: !Ref QueueVisibilityTimeout
+      ReceiveMessageWaitTimeSeconds: 20
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: !Ref MaxReceiveCount
+
+  # Permite que el bucket envíe mensajes a la cola
+  JobsQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref JobsQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: s3.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt JobsQueue.Arn
+            Condition:
+              ArnEquals: { "aws:SourceArn": !Sub "arn:aws:s3:::alucloud${Id}-dafit-batch" }
+
+  JobsBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: JobsQueuePolicy
+    Properties:
+      BucketName: !Sub alucloud${Id}-dafit-batch
+      LifecycleConfiguration:
+        Rules:
+          - { Id: entradas, Status: Enabled, Prefix: incoming/, ExpirationInDays: 1 }
+          - { Id: resultados, Status: Enabled, Prefix: results/, ExpirationInDays: 7 }
+      NotificationConfiguration:
+        QueueConfigurations:
+          - Event: s3:ObjectCreated:*
+            Queue: !GetAtt JobsQueue.Arn
+            Filter:
+              S3Key:
+                Rules: [{ Name: prefix, Value: incoming/ }]
+
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub alucloud${Id}-dafit-jobs
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 2 }
+      AttributeDefinitions: [{ AttributeName: job_id, AttributeType: S }]
+      KeySchema: [{ AttributeName: job_id, KeyType: HASH }]
+      TimeToLiveSpecification: { AttributeName: expires_at, Enabled: true }
+
+  WorkerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub lambda-dafit-batch-${Id}
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/${LambdaRoleName}
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      Timeout: !Ref LambdaTimeout
+      MemorySize: 512
+      Environment:
+        Variables:
+          JOBS_TABLE: !Ref JobsTable
+          MAX_RECEIVE_COUNT: !Ref MaxReceiveCount
+          MOCK_AI: !Ref MockAi
+          GEMINI_API_KEY: !Ref GeminiApiKey
+
+  QueueTrigger:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt JobsQueue.Arn
+      FunctionName: !Ref WorkerFunction
+      BatchSize: 1
+      FunctionResponseTypes: [ReportBatchItemFailures]
+      ScalingConfig: { MaximumConcurrency: !Ref MaxConcurrency }
+
+  DlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub alucloud${Id}-dafit-dlq-no-vacia
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  Bucket: { Value: !Ref JobsBucket }
+  JobsTable: { Value: !Ref JobsTable }
+  QueueUrl: { Value: !Ref JobsQueue }
+  DlqUrl: { Value: !Ref DeadLetterQueue }

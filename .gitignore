@@ -1,0 +1,12 @@
+# Código de la aplicación (privado)
+worker/vendor/
+backend/
+*.db
+
+build/
+dist/
+docs/
+entrega/
+.env
+__pycache__/
+*.pyc
