@@ -1,5 +1,3 @@
-# Estado de los trabajos (DynamoDB) y de las colas (SQS)
-# Uso: python3 status.py [--watch] | python3 status.py <job_id>
 import json
 import os
 import sys

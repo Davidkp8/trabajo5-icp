@@ -15,7 +15,7 @@ Parameters:
   LambdaTimeout:
     Type: Number
     Default: 300
-  QueueVisibilityTimeout: # 6 veces el timeout de la Lambda
+  QueueVisibilityTimeout:
     Type: Number
     Default: 1800
   MaxConcurrency:
@@ -51,7 +51,6 @@ Resources:
         deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
         maxReceiveCount: !Ref MaxReceiveCount
 
-  # Permite que el bucket envíe mensajes a la cola
   JobsQueuePolicy:
     Type: AWS::SQS::QueuePolicy
     Properties:

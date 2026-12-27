@@ -1,6 +1,4 @@
 #!/bin/bash
-# Despliegue desde la máquina de prácticas
-# Opciones: MOCK_AI=0 GEMINI_API_KEY=... / MAX_CONCURRENCY=10 / LAMBDA_TIMEOUT=90 VISIBILITY=120
 set -e
 cd "$(dirname "$0")/.."
 export AWS_DEFAULT_REGION=us-east-1

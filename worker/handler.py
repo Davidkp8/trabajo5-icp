@@ -1,4 +1,3 @@
-# Worker Lambda: SQS -> importación del PDF con IA -> resultado en S3 y estado en DynamoDB.
 import asyncio
 import json
 import logging
@@ -14,7 +13,6 @@ from pathlib import Path
 import boto3
 from botocore.exceptions import ClientError
 
-# En Lambda solo se puede escribir en /tmp
 TMP = Path(tempfile.gettempdir())
 DB = TMP / 'catalog.db'
 if not DB.exists():
@@ -23,10 +21,10 @@ os.environ.setdefault('SQLALCHEMY_DATABASE_URL', f'sqlite:///{DB.as_posix()}')
 os.environ.setdefault('REVIEW_UPLOAD_DIR', str(TMP / 'uploads'))
 os.environ.setdefault('JWT_SECRET_KEY', secrets.token_urlsafe(32))
 
-from fastapi import HTTPException  # noqa: E402
-from backend.db.session import SessionLocal  # noqa: E402
-from backend.models import user, workout, nutrition, appointment, review, platform, billing, template  # noqa: E402,F401
-from backend.services import ai_import  # noqa: E402
+from fastapi import HTTPException
+from backend.db.session import SessionLocal
+from backend.models import user, workout, nutrition, appointment, review, platform, billing, template
+from backend.services import ai_import
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -37,7 +35,6 @@ s3 = boto3.client('s3')
 table = boto3.resource('dynamodb').Table(os.getenv('JOBS_TABLE', ''))
 cold = True
 
-# Modo simulado: sustituye la llamada a Gemini por una espera para las pruebas de carga
 if os.getenv('MOCK_AI') == '1':
     MOCK = {
         'diet': {'name': 'Dieta simulada', 'meals': [{'meal_name': 'Desayuno', 'options': [{'title': 'Opción 1', 'items': [
@@ -55,7 +52,7 @@ if os.getenv('MOCK_AI') == '1':
 
 
 def process(content, filename, plan_type, instructions=''):
-    if 'fail' in filename:  # fallo forzado para probar los reintentos y la DLQ
+    if 'fail' in filename:
         raise RuntimeError('fallo de prueba')
     with SessionLocal() as db:
         return asyncio.run(ai_import.generate(db, 0, plan_type, instructions, content, filename))
@@ -70,7 +67,6 @@ def update(job_id, **fields):
 
 
 def start(job_id, plan_type, filename, is_cold):
-    # Escritura condicional: si el trabajo ya terminó (mensaje duplicado) no se repite
     now = int(time.time())
     try:
         table.update_item(
@@ -89,7 +85,6 @@ def start(job_id, plan_type, filename, is_cold):
 
 
 def handle(bucket, key, receive_count, is_cold):
-    # Clave: incoming/<diet|workout>/<job_id>__<nombre>
     _, plan_type, name = key.split('/')
     job_id, _, filename = name.partition('__')
     if not start(job_id, plan_type, filename, is_cold):
@@ -99,10 +94,10 @@ def handle(bucket, key, receive_count, is_cold):
     instructions = urllib.parse.unquote(obj['Metadata'].get('instructions', ''))
     try:
         result = process(obj['Body'].read(), filename, plan_type, instructions)
-    except HTTPException as e:  # error esperado: no se reintenta
+    except HTTPException as e:
         update(job_id, status='failed', error=str(e.detail), duration_ms=int((time.monotonic() - t0) * 1000))
         return
-    except Exception as e:  # error inesperado: vuelve a la cola y tras 3 intentos va a la DLQ
+    except Exception as e:
         last = receive_count >= MAX_RECEIVE_COUNT
         update(job_id, status='failed' if last else 'queued', error=repr(e)[:300])
         raise
@@ -121,7 +116,7 @@ def lambda_handler(event, context):
         try:
             body = json.loads(msg['body'])
             receive_count = int(msg['attributes']['ApproximateReceiveCount'])
-            for rec in body.get('Records', []):  # el evento de prueba de S3 no trae Records
+            for rec in body.get('Records', []):
                 key = urllib.parse.unquote_plus(rec['s3']['object']['key'])
                 handle(rec['s3']['bucket']['name'], key, receive_count, is_cold)
         except Exception:

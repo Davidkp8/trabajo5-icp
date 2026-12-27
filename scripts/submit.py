@@ -1,5 +1,3 @@
-# Encola trabajos subiendo PDFs a S3
-# Uso: python3 submit.py <diet|workout> <fichero.pdf> [--copies N]
 import argparse
 import os
 import uuid
